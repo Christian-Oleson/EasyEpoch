@@ -72,6 +72,7 @@ declare class EasyEpoch {
     private timeText;
     private locale;
     private previouslyFocused;
+    private selectionOnOpen;
     private destroyed;
     constructor(arg1?: HTMLElement | string | EasyEpochOpts, arg2?: EasyEpochOpts);
     initElMethod(el: HTMLElement): void;
@@ -81,6 +82,8 @@ declare class EasyEpoch {
     private applyLocaleStrings;
     private isDateOutOfRange;
     reset(newDate?: Date): void;
+    private applySelection;
+    private snapshotSelection;
     private setTime;
     compactMode(): void;
     disableTimeSection(): void;
@@ -88,6 +91,11 @@ declare class EasyEpoch {
     setMinDate(date?: Date): void;
     setMaxDate(date?: Date): void;
     private refreshCalendar;
+    private highlightSelection;
+    private markActive;
+    private isMonthVisible;
+    private isSelectionOutOfRange;
+    private updateOkState;
     linkAfter(other: EasyEpoch): this;
     linkBefore(other: EasyEpoch): this;
     static linkRange(start: EasyEpoch, end: EasyEpoch): void;
@@ -96,10 +104,12 @@ declare class EasyEpoch {
     private static readonly BANNED_KEYS;
     setTheme(theme: EasyEpochTheme): void;
     injectTemplate(el: HTMLElement): HTMLElement;
+    private formatMonthAndYear;
     updateDateComponents(date: Date): void;
     render(data: MonthData): void;
     updateSelectedDate(el?: HTMLElement): void;
-    selectDateElement(el: HTMLElement): void;
+    private setSelectedDay;
+    selectDateElement(el: HTMLElement, moveFocus?: boolean): void;
     findElementWithDate(date: string, returnLastIfNotFound?: boolean): HTMLElement | undefined;
     handleIconButtonClick(el: HTMLElement): void;
     initListeners(): void;

@@ -88,6 +88,25 @@ function getTemplateWrapper(): HTMLElement {
   return templateWrapper;
 }
 
+// Reject anything that isn't a valid Date up front. An invalid date otherwise
+// surfaces as an obscure crash mid-render, and an invalid bound compares false
+// against everything, silently disabling the limit. The tag check (rather than
+// instanceof) accepts dates created in another frame.
+function assertValidDate(value: unknown, name: string): void {
+  const isDate = Object.prototype.toString.call(value) === '[object Date]';
+  if (!isDate || isNaN((value as Date).getTime())) {
+    throw new TypeError('EasyEpoch: ' + name + ' must be a valid Date!');
+  }
+}
+
+// Selection captured by open() so that cancelling can put it back.
+interface SelectionSnapshot {
+  date: Date;
+  hours: number;
+  minutes: number;
+  seconds: number;
+}
+
 class EasyEpoch {
   selectedDate: Date;
   $easyEpoch: HTMLElement;
@@ -111,7 +130,7 @@ class EasyEpoch {
   private $timeInput: HTMLInputElement;
   private $timeSectionIcon: HTMLElement;
   private $cancel: HTMLElement;
-  private $ok: HTMLElement;
+  private $ok: HTMLButtonElement;
   private $displayDateElements: HTMLElement[];
   private $activeCell: HTMLElement | null;
   private $timeSection: HTMLElement;
@@ -138,6 +157,7 @@ class EasyEpoch {
   private timeText = '12:00 PM';
   private locale: ResolvedLocale;
   private previouslyFocused: HTMLElement | null = null;
+  private selectionOnOpen: SelectionSnapshot | null = null;
   private destroyed = false;
 
   constructor(arg1?: HTMLElement | string | EasyEpochOpts, arg2?: EasyEpochOpts) {
@@ -151,8 +171,13 @@ class EasyEpoch {
       } else {
         throw new Error('Invalid selector passed to EasyEpoch!');
       }
-    } else if (arg1 instanceof HTMLElement) {
-      el = arg1;
+    } else if (arg1 === null) {
+      // Typically a failed getElementById/querySelector. Same treatment as a
+      // selector that matches nothing, not a silent mount on <body>.
+      throw new Error('Invalid element passed to EasyEpoch!');
+    } else if (arg1 && (arg1 as Node).nodeType === 1) {
+      // nodeType rather than instanceof, so elements from another frame work.
+      el = arg1 as HTMLElement;
     } else if (typeof arg1 === 'object') {
       opts = arg1 as EasyEpochOpts;
     }
@@ -161,9 +186,19 @@ class EasyEpoch {
       el = <HTMLElement> document.querySelector('body');
     }
 
+    if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
+      // e.g. <svg>: the picker's HTML would be inserted but never rendered.
+      throw new Error('EasyEpoch can only be mounted on an HTML element!');
+    }
+
     if (!opts) {
       opts = {};
     }
+
+    // Validate before touching the DOM so a throw leaves nothing behind.
+    if (opts.selectedDate) assertValidDate(opts.selectedDate, 'selectedDate');
+    if (opts.minDate) assertValidDate(opts.minDate, 'minDate');
+    if (opts.maxDate) assertValidDate(opts.maxDate, 'maxDate');
 
     this.selectedDate = new Date();
     this.monthTracker = dateUtil.createMonthTracker();
@@ -204,7 +239,7 @@ class EasyEpoch {
     this.$calenderIcon = $('.easyepoch-icon-calender');
     this.$calenderSection = $('.easyepoch-calender-section');
     this.$cancel = $('.easyepoch-cancel-btn');
-    this.$ok = $('.easyepoch-ok-btn');
+    this.$ok = $('.easyepoch-ok-btn') as HTMLButtonElement;
 
     this.$displayDateElements = [
       this.$day,
@@ -347,16 +382,29 @@ class EasyEpoch {
   // Reset by selecting current date.
   reset(newDate?: Date) {
     const date = newDate || new Date();
+    assertValidDate(date, 'date');
+    this.applySelection(date, date.getHours(), date.getMinutes(), this.showSeconds ? date.getSeconds() : 0);
+
+    // A programmatic reset while open is the new baseline for Cancel.
+    if (this.selectionOnOpen) this.selectionOnOpen = this.snapshotSelection();
+  }
+
+  // Make `date` the selection and show its month. The cell is only highlighted
+  // when it is selectable; an out-of-range date stays un-submittable.
+  private applySelection(date: Date, hours: number, minutes: number, seconds: number) {
     this.render(dateUtil.scrapeMonth(date, this.monthTracker));
+    this.setTime(hours, minutes, seconds);
+    this.setSelectedDay(date.getFullYear(), date.getMonth(), date.getDate());
 
-    this.setTime(date.getHours(), date.getMinutes(), this.showSeconds ? date.getSeconds() : 0);
-
-    const dateString = date.getDate().toString();
-    const $dateEl = this.findElementWithDate(dateString);
-    if ($dateEl && !$dateEl.classList.contains('active')) {
-      this.selectDateElement($dateEl);
-      this.updateDateComponents(date);
+    const $td = this.findElementWithDate(date.getDate().toString());
+    if ($td && $td.dataset.disabled === undefined) {
+      this.selectDateElement($td);
     }
+  }
+
+  private snapshotSelection(): SelectionSnapshot {
+    const { selectedDate, hours, minutes, seconds } = this;
+    return { date: selectedDate, hours, minutes, seconds };
   }
 
   // Single writer for the time state: keeps the 24h components, the
@@ -384,6 +432,10 @@ class EasyEpoch {
     this.$timeSectionIcon.style.display = 'none';
     this.$timeDisplay.style.display = 'none';
     this.$timeSection.style.display = 'none';
+    // Leaving the time pane: undo the fade that entering it applied.
+    if (!this.$calenderIcon.classList.contains('active')) {
+      this.toggleDisplayFade();
+    }
     // Force the calendar pane to be the visible one so the user can't be stranded
     // on a hidden time pane if disable was toggled while time was active.
     this.$calenderIcon.classList.add('active');
@@ -405,11 +457,13 @@ class EasyEpoch {
   // new constraint. The previously-selected cell stays selected if it's still
   // in range and on the visible month.
   setMinDate(date?: Date): void {
+    if (date) assertValidDate(date, 'minDate');
     this.minKey = date ? EasyEpoch.dayKey(date) : undefined;
     this.refreshCalendar();
   }
 
   setMaxDate(date?: Date): void {
+    if (date) assertValidDate(date, 'maxDate');
     this.maxKey = date ? EasyEpoch.dayKey(date) : undefined;
     this.refreshCalendar();
   }
@@ -418,24 +472,45 @@ class EasyEpoch {
     const cur = this.monthTracker.current;
     if (!cur) return;
     this.render(dateUtil.scrapeMonth(cur, this.monthTracker));
-    // render() clears the active class AND the aria-selected / tabindex=0 set
-    // by selectDateElement. Re-apply all three when the previous selection is
-    // still on the visible month and not disabled, so the roving-tabindex
-    // invariant (exactly one tabindex=0 in the grid) holds after the refresh.
+    this.highlightSelection();
+    this.updateOkState();
+  }
+
+  // Mark the cell of the current selection active, if it is on the visible
+  // month and selectable. Expects a fresh render() (which clears the previous
+  // highlight) and sets everything the roving tabindex needs, so at most one
+  // cell is ever tabindex=0.
+  private highlightSelection(): void {
     const sel = this.selectedDate;
-    if (sel.getFullYear() === cur.getFullYear() && sel.getMonth() === cur.getMonth()) {
-      const $td = this.findElementWithDate(sel.getDate().toString());
-      if ($td && $td.dataset.disabled === undefined) {
-        $td.classList.add('active');
-        $td.setAttribute('aria-selected', 'true');
-        $td.setAttribute('tabindex', '0');
-        this.$activeCell = $td;
-      } else {
-        this.$activeCell = null;
-      }
-    } else {
-      this.$activeCell = null;
-    }
+    if (!this.isMonthVisible(sel)) return;
+    const $td = this.findElementWithDate(sel.getDate().toString());
+    if ($td && $td.dataset.disabled === undefined) this.markActive($td);
+  }
+
+  private markActive($td: HTMLElement): void {
+    $td.classList.add('active');
+    $td.setAttribute('aria-selected', 'true');
+    // Roving tabindex: only the active cell is in the tab sequence; arrow keys
+    // move it from there. This is the standard ARIA grid pattern.
+    $td.setAttribute('tabindex', '0');
+    this.$activeCell = $td;
+  }
+
+  private isMonthVisible(date: Date): boolean {
+    const view = this.monthTracker.current;
+    return !!view &&
+      view.getFullYear() === date.getFullYear() &&
+      view.getMonth() === date.getMonth();
+  }
+
+  private isSelectionOutOfRange(): boolean {
+    const d = this.selectedDate;
+    return this.isDateOutOfRange(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+
+  // OK is unavailable while the selection violates minDate / maxDate.
+  private updateOkState(): void {
+    this.$ok.disabled = this.isSelectionOutOfRange();
   }
 
   // Wire two pickers together so this picker's lower bound tracks `other`'s
@@ -519,14 +594,16 @@ class EasyEpoch {
     return importedNode;
   }
 
+  private formatMonthAndYear(date: Date): string {
+    return this.locale.months[date.getMonth()] + ' ' + date.getFullYear();
+  }
+
+  // The large header, which describes the selected date. The month switcher
+  // label describes the visible month instead and belongs to render().
   updateDateComponents(date: Date) {
     const day = this.locale.days[date.getDay()];
-    const month = this.locale.months[date.getMonth()];
-    const year = date.getFullYear();
-    const monthAndYear = month + ' ' + year;
 
-    this.$headerMonthAndYear.textContent = monthAndYear;
-    this.$monthAndYear.textContent = monthAndYear;
+    this.$headerMonthAndYear.textContent = this.formatMonthAndYear(date);
     this.$day.textContent = day;
     this.$date.textContent = dateUtil.getDisplayDate(date);
   }
@@ -591,51 +668,52 @@ class EasyEpoch {
     // it; hide it otherwise to avoid a blank strip of padding.
     $lastRow.style.display = firstDayOffset + daysInMonth > 35 ? 'table-row' : 'none';
 
-    this.updateDateComponents(date);
+    this.$monthAndYear.textContent = this.formatMonthAndYear(date);
   }
 
   updateSelectedDate(el?: HTMLElement) {
-    // Day-of-month: from the clicked cell when given, otherwise from the big
-    // date display (minus its ordinal suffix).
-    const dayText = el
-      ? (el.textContent || '').trim()
-      : (this.$date.textContent || '').replace(/[a-z]+/, '');
-    const dayNum = parseInt(dayText, 10) || 1;
-
-    // Month and year come straight from the tracker (which is what render()
-    // drew) rather than being parsed back out of the localized header text.
-    const view = this.monthTracker.current || new Date();
-    const withTime = !this.timeSectionDisabled;
-    const date = withTime
-      ? new Date(view.getFullYear(), view.getMonth(), dayNum, this.hours, this.minutes, this.seconds)
-      : new Date(view.getFullYear(), view.getMonth(), dayNum);
-    this.selectedDate = date;
-
-    let readable = dateUtil.getDisplayDate(date) + ' ' + this.$monthAndYear.textContent;
-    if (withTime) readable += ' ' + this.timeText;
-    this.readableDate = readable;
+    if (el) {
+      // A cell belongs to the visible month.
+      const view = this.monthTracker.current || this.selectedDate;
+      const day = parseInt((el.textContent || '').trim(), 10) || 1;
+      this.setSelectedDay(view.getFullYear(), view.getMonth(), day);
+    } else {
+      // Only the time changed: keep the selected day, whatever month is shown.
+      const d = this.selectedDate;
+      this.setSelectedDay(d.getFullYear(), d.getMonth(), d.getDate());
+    }
   }
 
-  selectDateElement(el: HTMLElement) {
+  // Single writer for the selection: combines a calendar day with the time
+  // state and refreshes everything derived from it.
+  private setSelectedDay(year: number, month: number, day: number) {
+    const withTime = !this.timeSectionDisabled;
+    const date = withTime
+      ? new Date(year, month, day, this.hours, this.minutes, this.seconds)
+      : new Date(year, month, day);
+    this.selectedDate = date;
+
+    let readable = dateUtil.getDisplayDate(date) + ' ' + this.formatMonthAndYear(date);
+    if (withTime) readable += ' ' + this.timeText;
+    this.readableDate = readable;
+
+    this.updateDateComponents(date);
+    this.updateOkState();
+  }
+
+  selectDateElement(el: HTMLElement, moveFocus: boolean = true) {
     if (this.$activeCell) {
       this.$activeCell.classList.remove('active');
       this.$activeCell.removeAttribute('aria-selected');
       this.$activeCell.setAttribute('tabindex', '-1');
     }
-    el.classList.add('active');
-    el.setAttribute('aria-selected', 'true');
-    // Roving tabindex: only the active cell is in the tab sequence; arrow keys
-    // move it from there. This is the standard ARIA grid pattern.
-    el.setAttribute('tabindex', '0');
-    this.$activeCell = el;
-
+    this.markActive(el);
     this.updateSelectedDate(el);
-    this.updateDateComponents(this.selectedDate);
 
     // When the picker is open, follow the active cell with focus so keyboard
     // nav lands on the new cell (and screen readers announce it). Skipped when
     // closed so init/reset doesn't steal focus from the page.
-    if (this.$easyepochWrapper.classList.contains('active') &&
+    if (moveFocus && this.$easyepochWrapper.classList.contains('active') &&
         typeof el.focus === 'function') {
       el.focus();
     }
@@ -680,20 +758,20 @@ class EasyEpoch {
       return;
     }
 
-    // Month navigation. Remember the selected day-of-month so it can be
-    // re-selected (clamped to the new month's length) after the re-render.
-    const active = this.$activeCell;
-    const selectedDay = active ? (active.textContent || '').trim() : '';
-
     if (cls.contains('easyepoch-icon-next')) {
       this.render(dateUtil.scrapeNextMonth(this.monthTracker));
     } else if (cls.contains('easyepoch-icon-previous')) {
       this.render(dateUtil.scrapePreviousMonth(this.monthTracker));
     }
 
-    if (selectedDay) {
-      const $dateTd = this.findElementWithDate(selectedDay, true);
-      if ($dateTd) this.selectDateElement($dateTd);
+    // Carry the selected day-of-month over (clamped to the new month's length).
+    // If that day is out of range the selection stays where it was. Focus stays
+    // on the button so it can be pressed repeatedly.
+    const $dateTd = this.findElementWithDate(this.selectedDate.getDate().toString(), true);
+    if ($dateTd && $dateTd.dataset.disabled === undefined) {
+      this.selectDateElement($dateTd, false);
+    } else {
+      this.highlightSelection();
     }
   }
 
@@ -741,6 +819,7 @@ class EasyEpoch {
   }
 
   private submit() {
+    if (this.isSelectionOutOfRange()) return;
     this.close();
     this.callEvent('submit', (func) => {
       func(this.selectedDate, this.readableDate);
@@ -748,7 +827,12 @@ class EasyEpoch {
   }
 
   private cancelClose() {
+    const before = this.selectionOnOpen;
     this.close();
+    // Discard whatever was changed since open().
+    if (before) {
+      this.applySelection(before.date, before.hours, before.minutes, before.seconds);
+    }
     this.callEvent('close', (f) => { f(); });
   }
 
@@ -767,16 +851,25 @@ class EasyEpoch {
       return;
     }
 
+    // Leave browser / OS shortcuts such as Alt+Left (history back) alone.
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+    // Escape cancels from anywhere in the dialog, including the time input.
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      this.cancelClose();
+      return;
+    }
+
     // Don't hijack arrows / Enter while the user is editing the time input.
     const target = e.target as HTMLElement | null;
     if (target && target.tagName === 'INPUT') return;
 
     switch (e.key) {
-      case 'Escape':
-        e.preventDefault();
-        this.cancelClose();
-        return;
       case 'Enter':
+        // Let a focused button (Cancel, next month, ...) do its own job: the
+        // browser turns this keypress into a click on it.
+        if (target && target.tagName === 'BUTTON' && this.$easyepochWrapper.contains(target)) return;
         e.preventDefault();
         this.submit();
         return;
@@ -894,20 +987,22 @@ class EasyEpoch {
 
   private moveSelectionTo(target: Date) {
     if (this.isDateOutOfRange(target.getFullYear(), target.getMonth(), target.getDate())) {
-      // Refuse to move into a disabled cell.
-      return;
+      // Refuse to move into a disabled cell - unless the selection is itself
+      // out of range, where refusing would leave keyboard users stuck. Bring
+      // them to the nearest selectable day instead.
+      if (!this.isSelectionOutOfRange()) return;
+      const key = EasyEpoch.dayKey(target);
+      const bound = this.minKey !== undefined && key < this.minKey ? this.minKey : this.maxKey as number;
+      target = new Date(Math.floor(bound / 10000), Math.floor(bound / 100) % 100, bound % 100);
     }
 
-    const cur = this.selectedDate;
-    if (
-      target.getFullYear() !== cur.getFullYear() ||
-      target.getMonth() !== cur.getMonth()
-    ) {
+    if (!this.isMonthVisible(target)) {
       this.render(dateUtil.scrapeMonth(target, this.monthTracker));
     }
 
     const $el = this.findElementWithDate(target.getDate().toString());
     if (!$el) return;
+    // Only reachable with contradictory bounds (minDate after maxDate).
     if ($el.dataset.disabled !== undefined) return;
     this.selectDateElement($el);
   }
@@ -920,6 +1015,12 @@ class EasyEpoch {
   }
 
   open() {
+    // Already open: re-running would record a cell inside the dialog as the
+    // element to restore focus to.
+    if (this.$easyepochWrapper.classList.contains('active')) return;
+
+    this.selectionOnOpen = this.snapshotSelection();
+
     // Remember what had focus so we can restore it after close. This keeps
     // keyboard / screen-reader users where they were before the modal stole
     // focus. Skip if the active element is the body (no meaningful focus).
@@ -951,6 +1052,7 @@ class EasyEpoch {
   // can be called by user or by click the cancel btn.
   close() {
     this.$easyepochWrapper.classList.remove('active');
+    this.selectionOnOpen = null;
 
     // Restore focus to whatever had it before open(). Wrapped in a guard so a
     // stale reference (the element was removed from the DOM in the interim)
