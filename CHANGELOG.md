@@ -4,6 +4,33 @@ All notable changes to EasyEpoch are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `Enter` on a focused button (Cancel, previous/next month, the pane toggles)
+  now activates that button instead of submitting the date. The month buttons
+  also keep focus, so they can be pressed repeatedly.
+- Dates outside `minDate` / `maxDate` can no longer be submitted. Changing
+  month never selects a disabled day, and `OK` is disabled while the selection
+  is out of range (an out-of-range initial date, or a linked picker whose bound
+  moved past it). Arrow keys bring such a selection back to the nearest bound.
+- Editing the time after `setMinDate()` / `setMaxDate()` no longer changes the
+  selected day to the 1st, and the header keeps showing the selected date.
+- Arrow keys no longer jump to the wrong month after browsing with no active day.
+- Cancelling restores the date, time and month from when the picker was opened.
+- `Escape` closes the picker from the time input.
+- Calling `open()` twice no longer breaks focus restoration on close.
+- `Alt` / `Ctrl` / `Cmd` shortcuts such as `Alt`+`←` are left to the browser.
+- `disableTimeSection()` called from the time pane no longer leaves the date
+  header greyed out.
+
+### Changed
+
+- Bad input now throws instead of being silently accepted: a `null` or non-HTML
+  mount element (previously mounted on `<body>`), and invalid `selectedDate`,
+  `minDate`, `maxDate` or `reset()` dates.
+
 ## [2.1.0] - 2026-09-17
 
 ### Added

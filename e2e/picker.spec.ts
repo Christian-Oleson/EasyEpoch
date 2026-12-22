@@ -97,3 +97,34 @@ test('switching to the time pane reveals the time input', async ({ page }) => {
   await page.click('.easyepoch-icon-calender');
   await expect(timeInput).toBeHidden();
 });
+
+// Enter on a focused button must be that button's click. jsdom does not turn
+// key presses into clicks, so this is only observable in a real browser.
+test('Enter on Cancel cancels instead of submitting', async ({ page }) => {
+  await page.click('#open');
+  await page.locator('.easyepoch-cancel-btn').focus();
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator(wrapper)).toBeHidden();
+  await expect(page.locator('#closed')).toHaveText('closed');
+  await expect(page.locator('#out')).toBeEmpty();
+});
+
+test('Enter on the next-month button changes month, repeatedly', async ({ page }) => {
+  await page.click('#open');
+  await page.locator('.easyepoch-icon-next').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator(wrapper)).toBeVisible();
+  await expect(page.locator('.easyepoch-selected-date')).toHaveText('August 2024');
+  await expect(page.locator('#out')).toBeEmpty();
+});
+
+test('Enter on a day submits exactly once', async ({ page }) => {
+  await page.click('#open');
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator(wrapper)).toBeHidden();
+  await expect(page.locator('#out')).toHaveText('15th June 2024 01:30 PM');
+});

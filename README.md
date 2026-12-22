@@ -71,7 +71,7 @@ import EasyEpoch = require('easyepoch');    // CommonJS
 
 Creates a new picker instance and inserts it into the DOM.
 
-- `el` (optional, `string` | `Element`) - The container element the picker is **appended to** (it does *not* replace the contents of `el`). Accepts a CSS selector string, a real DOM element, or omits to default to `<body>`. Each picker creates its own `.easyepoch-wrapper` overlay inside the container.
+- `el` (optional, `string` | `Element`) - The container element the picker is **appended to** (it does *not* replace the contents of `el`). Accepts a CSS selector string, a real DOM element, or omits to default to `<body>`. Throws if the selector matches nothing, or if it is `null` or not an HTML element. Each picker creates its own `.easyepoch-wrapper` overlay inside the container.
 - `opts` (optional, `object`) - Configuration options:
   - `zIndex` (`number`): Sets the `z-index` for the picker.
   - `disableTimeSection` (`boolean`): If `true`, fully hides the time UI and excludes time from `selectedDate` (set to `00:00:00`) and from `readableDate`.
@@ -135,14 +135,14 @@ While the picker is open, the following shortcuts are available:
 | `Home` / `End` | Jump to the first / last day of the current month |
 | `PageUp` / `PageDown` | Move back/forward by one month |
 | `Shift` + `PageUp` / `PageDown` | Move back/forward by one year |
-| `Enter` | Submit the current selection (same as `OK`) |
+| `Enter` | Submit the current selection (same as `OK`). On a focused button, activates that button instead |
 | `Escape` | Cancel and close (same as `Cancel`) |
 
-Arrow keys are not intercepted while the time input has focus, so users can edit hours/minutes with the keyboard normally. Out-of-range cells (see `minDate` / `maxDate`) are skipped.
+Arrow keys and `Enter` are not intercepted while the time input has focus, so users can edit hours/minutes with the keyboard normally; `Escape` still cancels. Combinations with `Alt`, `Ctrl` or `Cmd` are left to the browser. Out-of-range cells (see `minDate` / `maxDate`) are skipped.
 
 ### `picker.open()`
 
-Opens the picker. The picker closes automatically when the user clicks `Cancel` or the overlay, triggering the `close` event. If the user selects a date, the `submit` event fires instead.
+Opens the picker. The picker closes automatically when the user clicks `Cancel` or the overlay, triggering the `close` event. If the user selects a date, the `submit` event fires instead. Cancelling discards any changes made since the picker was opened, so `selectedDate` goes back to its previous value.
 
 ### `picker.close()`
 
@@ -206,7 +206,9 @@ picker.setTheme({ bg: '#0a0a0a', primary: '#ff6b6b', text: '#f0f0f0' });
 
 - `date` (optional, `Date`) - New lower / upper bound. Pass `undefined` (or no argument) to clear the bound.
 
-Updates the picker's selectable range and re-renders the visible month so out-of-range cells become non-clickable immediately. The active selection is preserved if it's still on the visible month and in range; otherwise the active highlight is cleared (the `selectedDate` property itself is left alone).
+Updates the picker's selectable range and re-renders the visible month so out-of-range cells become non-clickable immediately. The active selection is preserved if it's still on the visible month and in range; otherwise the active highlight is cleared (the `selectedDate` property itself is left alone). While `selectedDate` is outside the range, `OK` is disabled and nothing can be submitted until the user picks a valid day.
+
+Invalid dates (here, in the constructor options and in `reset()`) throw a `TypeError`.
 
 ### `picker.linkAfter(other)` / `picker.linkBefore(other)`
 
