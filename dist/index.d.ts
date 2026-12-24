@@ -74,6 +74,9 @@ declare class EasyEpoch {
     private previouslyFocused;
     private selectionOnOpen;
     private destroyed;
+    private doc;
+    private enterHeld;
+    private pressedInside;
     constructor(arg1?: HTMLElement | string | EasyEpochOpts, arg2?: EasyEpochOpts);
     initElMethod(el: HTMLElement): void;
     init(wrapper: HTMLElement, opts: EasyEpochOpts): void;
@@ -95,6 +98,8 @@ declare class EasyEpoch {
     private markActive;
     private isMonthVisible;
     private isSelectionOutOfRange;
+    private isTimeIncomplete;
+    private canSubmit;
     private updateOkState;
     linkAfter(other: EasyEpoch): this;
     linkBefore(other: EasyEpoch): this;
@@ -116,6 +121,8 @@ declare class EasyEpoch {
     private submit;
     private cancelClose;
     private handleKeydown;
+    private isTopmost;
+    private isRtl;
     private trapTab;
     private getFocusableElements;
     private isInHiddenPane;

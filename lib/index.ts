@@ -1,6 +1,6 @@
 import * as dateUtil from './date-util';
 import { MonthData, MonthTracker } from './date-util';
-import { htmlTemplate } from './template';
+import { createTemplate } from './template';
 
 type EasyEpochEvent = 'submit' | 'close';
 type EasyEpochTheme = 'light' | 'dark' | Record<string, string>;
@@ -73,19 +73,28 @@ interface EventHandlers {
   [key: string]: HandlerFunction[];
 }
 
-// The picker markup is parsed once per page and then cloned per instance:
-// cloning a DOM subtree is far cheaper than re-parsing the HTML string every
-// time a picker is constructed, and it is what dominated construction cost.
+// The picker markup is built once per page and then cloned per instance, which
+// is cheaper than rebuilding it for every picker.
 let templateWrapper: HTMLElement | null = null;
 
 function getTemplateWrapper(): HTMLElement {
-  if (!templateWrapper) {
-    // DOMParser (not innerHTML) so static analysis (CodeQL js/xss-through-dom)
-    // can see the constant markup never touches the live document directly.
-    const doc = new DOMParser().parseFromString(htmlTemplate, 'text/html');
-    templateWrapper = doc.querySelector('.easyepoch-wrapper') as HTMLElement;
+  return templateWrapper || (templateWrapper = createTemplate(document));
+}
+
+// Open pickers, oldest first. Only the most recently opened one reacts to the
+// keyboard, so a single Escape never closes more than one.
+let openPickers: EasyEpoch[] = [];
+// Key events a picker has already acted on. Closing the topmost picker makes
+// the one below it topmost while the same event is still being dispatched.
+const handledKeys = new WeakSet<Event>();
+
+// The focused element, looking through open shadow roots.
+function deepActiveElement(doc: Document): Element | null {
+  let active = doc.activeElement;
+  while (active && active.shadowRoot && active.shadowRoot.activeElement) {
+    active = active.shadowRoot.activeElement;
   }
-  return templateWrapper;
+  return active;
 }
 
 // Reject anything that isn't a valid Date up front. An invalid date otherwise
@@ -97,6 +106,12 @@ function assertValidDate(value: unknown, name: string): void {
   if (!isDate || isNaN((value as Date).getTime())) {
     throw new TypeError('EasyEpoch: ' + name + ' must be a valid Date!');
   }
+}
+
+// Optional dates may be omitted (undefined, or null from JavaScript). Anything
+// else, including other falsy values such as '', has to be a real date.
+function assertOptionalDate(value: unknown, name: string): void {
+  if (value !== undefined && value !== null) assertValidDate(value, name);
 }
 
 // Selection captured by open() so that cancelling can put it back.
@@ -159,6 +174,12 @@ class EasyEpoch {
   private previouslyFocused: HTMLElement | null = null;
   private selectionOnOpen: SelectionSnapshot | null = null;
   private destroyed = false;
+  // Document the picker is mounted in; differs from the global one in iframes.
+  private doc: Document;
+  // True from an Enter press while open until the next fresh key press.
+  private enterHeld = false;
+  // The last mouse press began inside the picker box, not on the overlay.
+  private pressedInside = false;
 
   constructor(arg1?: HTMLElement | string | EasyEpochOpts, arg2?: EasyEpochOpts) {
     let el: HTMLElement | undefined = undefined;
@@ -196,9 +217,9 @@ class EasyEpoch {
     }
 
     // Validate before touching the DOM so a throw leaves nothing behind.
-    if (opts.selectedDate) assertValidDate(opts.selectedDate, 'selectedDate');
-    if (opts.minDate) assertValidDate(opts.minDate, 'minDate');
-    if (opts.maxDate) assertValidDate(opts.maxDate, 'maxDate');
+    assertOptionalDate(opts.selectedDate, 'selectedDate');
+    assertOptionalDate(opts.minDate, 'minDate');
+    assertOptionalDate(opts.maxDate, 'maxDate');
 
     this.selectedDate = new Date();
     this.monthTracker = dateUtil.createMonthTracker();
@@ -381,8 +402,8 @@ class EasyEpoch {
 
   // Reset by selecting current date.
   reset(newDate?: Date) {
+    assertOptionalDate(newDate, 'date');
     const date = newDate || new Date();
-    assertValidDate(date, 'date');
     this.applySelection(date, date.getHours(), date.getMinutes(), this.showSeconds ? date.getSeconds() : 0);
 
     // A programmatic reset while open is the new baseline for Cancel.
@@ -404,11 +425,13 @@ class EasyEpoch {
 
   private snapshotSelection(): SelectionSnapshot {
     const { selectedDate, hours, minutes, seconds } = this;
-    return { date: selectedDate, hours, minutes, seconds };
+    // Copied: selectedDate is public, so callers may mutate it in place.
+    return { date: new Date(selectedDate.getTime()), hours, minutes, seconds };
   }
 
-  // Single writer for the time state: keeps the 24h components, the
-  // <input type="time"> value and the AM/PM display text in sync. syncInput
+  // Single writer for the requested time: keeps the 24h components and the
+  // <input type="time"> value in sync. The display text follows from the
+  // resulting date, so callers must update the selection next. syncInput
   // is false when the change originated from the input itself, so we don't
   // write a value back into a control the user is mid-way through editing.
   private setTime(hours: number, minutes: number, seconds: number, syncInput: boolean = true) {
@@ -418,8 +441,6 @@ class EasyEpoch {
     if (syncInput) {
       this.$timeInput.value = dateUtil.formatTimeInputValue(hours, minutes, seconds, this.showSeconds);
     }
-    this.timeText = dateUtil.formatTime(hours, minutes, seconds, this.showSeconds);
-    this.$time.textContent = this.timeText;
   }
 
   compactMode() {
@@ -457,13 +478,13 @@ class EasyEpoch {
   // new constraint. The previously-selected cell stays selected if it's still
   // in range and on the visible month.
   setMinDate(date?: Date): void {
-    if (date) assertValidDate(date, 'minDate');
+    assertOptionalDate(date, 'minDate');
     this.minKey = date ? EasyEpoch.dayKey(date) : undefined;
     this.refreshCalendar();
   }
 
   setMaxDate(date?: Date): void {
-    if (date) assertValidDate(date, 'maxDate');
+    assertOptionalDate(date, 'maxDate');
     this.maxKey = date ? EasyEpoch.dayKey(date) : undefined;
     this.refreshCalendar();
   }
@@ -508,9 +529,17 @@ class EasyEpoch {
     return this.isDateOutOfRange(d.getFullYear(), d.getMonth(), d.getDate());
   }
 
-  // OK is unavailable while the selection violates minDate / maxDate.
+  // The time field is blank or half-typed, so there is no time to submit.
+  private isTimeIncomplete(): boolean {
+    return !this.timeSectionDisabled && this.$timeInput.value === '';
+  }
+
+  private canSubmit(): boolean {
+    return !this.isSelectionOutOfRange() && !this.isTimeIncomplete();
+  }
+
   private updateOkState(): void {
-    this.$ok.disabled = this.isSelectionOutOfRange();
+    this.$ok.disabled = !this.canSubmit();
   }
 
   // Wire two pickers together so this picker's lower bound tracks `other`'s
@@ -589,7 +618,8 @@ class EasyEpoch {
   }
 
   injectTemplate(el: HTMLElement): HTMLElement {
-    const importedNode = document.importNode(getTemplateWrapper(), true) as HTMLElement;
+    this.doc = el.ownerDocument;
+    const importedNode = this.doc.importNode(getTemplateWrapper(), true) as HTMLElement;
     el.appendChild(importedNode);
     return importedNode;
   }
@@ -693,6 +723,13 @@ class EasyEpoch {
       : new Date(year, month, day);
     this.selectedDate = date;
 
+    // Taken from the date, not the requested time: the two differ when the
+    // time is skipped by a daylight saving change on that day.
+    if (withTime) {
+      this.timeText = dateUtil.formatTime(date.getHours(), date.getMinutes(), date.getSeconds(), this.showSeconds);
+      this.$time.textContent = this.timeText;
+    }
+
     let readable = dateUtil.getDisplayDate(date) + ' ' + this.formatMonthAndYear(date);
     if (withTime) readable += ' ' + this.timeText;
     this.readableDate = readable;
@@ -745,6 +782,12 @@ class EasyEpoch {
       this.$timeSectionIcon.classList.remove('active');
       cls.add('active');
       this.toggleDisplayFade();
+      // Put back a time that was cleared but not replaced; it would otherwise
+      // keep OK disabled for no visible reason.
+      if (this.isTimeIncomplete()) {
+        this.setTime(this.hours, this.minutes, this.seconds);
+        this.updateOkState();
+      }
       return;
     }
 
@@ -786,6 +829,7 @@ class EasyEpoch {
       const tagName = target.tagName.toLowerCase();
 
       e.stopPropagation();
+      this.pressedInside = false;
       if (tagName === 'td'
           && target.dataset.empty === undefined
           && target.dataset.disabled === undefined) {
@@ -803,6 +847,7 @@ class EasyEpoch {
     $timeInput.addEventListener('input', (e: Event) => {
       const value = (e.target as HTMLInputElement).value;
       if (value === '') {
+        this.updateOkState();
         return;
       }
 
@@ -813,16 +858,27 @@ class EasyEpoch {
 
     $ok.addEventListener('click', () => this.submit());
     $cancel.addEventListener('click', () => this.cancelClose());
-    $easyepochWrapper.addEventListener('click', () => this.cancelClose());
+    // Only a press that starts on the overlay dismisses the picker. Dragging
+    // out of the box (e.g. selecting text in the time input) also ends in a
+    // click on the overlay.
+    $easyepochWrapper.addEventListener('mousedown', (e) => {
+      this.pressedInside = e.target !== $easyepochWrapper;
+    });
+    $easyepochWrapper.addEventListener('click', () => {
+      const dragged = this.pressedInside;
+      this.pressedInside = false;
+      if (!dragged) this.cancelClose();
+    });
 
-    document.addEventListener('keydown', this.handleKeydown);
+    this.doc.addEventListener('keydown', this.handleKeydown);
   }
 
   private submit() {
-    if (this.isSelectionOutOfRange()) return;
+    if (!this.canSubmit()) return;
     this.close();
     this.callEvent('submit', (func) => {
-      func(this.selectedDate, this.readableDate);
+      // A copy, so a handler that adjusts its date can't desync the picker.
+      func(new Date(this.selectedDate.getTime()), this.readableDate);
     });
   }
 
@@ -839,10 +895,19 @@ class EasyEpoch {
   // Bound on construction so we have a stable reference (and `this` binding)
   // for both addEventListener and removeEventListener.
   private handleKeydown = (e: KeyboardEvent) => {
-    // Only the picker whose overlay is currently active handles keys. Multiple
-    // instances on the same page each register this listener; the gate ensures
-    // a keystroke only routes to the visible picker.
-    if (!this.$easyepochWrapper.classList.contains('active')) return;
+    const isOpen = this.$easyepochWrapper.classList.contains('active');
+
+    // When Enter closes the picker and is still held down, focus is back on
+    // the trigger: swallow the repeats or they would reopen the picker.
+    if (!e.repeat) this.enterHeld = isOpen && e.key === 'Enter';
+    if (!isOpen) {
+      if (e.repeat && e.key === 'Enter' && this.enterHeld) e.preventDefault();
+      return;
+    }
+
+    // Every instance registers this listener; only the topmost open picker acts.
+    if (handledKeys.has(e) || !this.isTopmost()) return;
+    handledKeys.add(e);
 
     // Tab is trapped so the modal can't be tabbed out of. We handle this BEFORE
     // the time-input bailout so the trap applies even with the input focused.
@@ -861,9 +926,15 @@ class EasyEpoch {
       return;
     }
 
-    // Don't hijack arrows / Enter while the user is editing the time input.
-    const target = e.target as HTMLElement | null;
-    if (target && target.tagName === 'INPUT') return;
+    // composedPath: inside a shadow root e.target is only the shadow host.
+    const target = e.composedPath()[0] as HTMLElement | undefined;
+
+    // Don't hijack arrows while the user is editing the time input. Enter does
+    // nothing there, but its default would submit a <form> around the picker.
+    if (target && target.tagName === 'INPUT') {
+      if (e.key === 'Enter') e.preventDefault();
+      return;
+    }
 
     switch (e.key) {
       case 'Enter':
@@ -871,15 +942,16 @@ class EasyEpoch {
         // browser turns this keypress into a click on it.
         if (target && target.tagName === 'BUTTON' && this.$easyepochWrapper.contains(target)) return;
         e.preventDefault();
-        this.submit();
+        // A repeat is left over from the key press that opened the picker.
+        if (!e.repeat) this.submit();
         return;
       case 'ArrowLeft':
         e.preventDefault();
-        this.shiftSelectedDateBy(-1);
+        this.shiftSelectedDateBy(this.isRtl() ? 1 : -1);
         return;
       case 'ArrowRight':
         e.preventDefault();
-        this.shiftSelectedDateBy(1);
+        this.shiftSelectedDateBy(this.isRtl() ? -1 : 1);
         return;
       case 'ArrowUp':
         e.preventDefault();
@@ -908,6 +980,18 @@ class EasyEpoch {
     }
   };
 
+  private isTopmost(): boolean {
+    // Skip overlays the page removed without calling close() or destroy().
+    openPickers = openPickers.filter((p) => p.$easyepochWrapper.isConnected);
+    return openPickers[openPickers.length - 1] === this;
+  }
+
+  // In right-to-left layouts the grid is mirrored: the next day is to the left.
+  private isRtl(): boolean {
+    const view = this.doc.defaultView;
+    return !!view && view.getComputedStyle(this.$easyepoch).direction === 'rtl';
+  }
+
   // Focus trap for Tab / Shift+Tab. We let the browser advance focus through
   // the dialog's own focusables normally; we only intercept at the boundaries
   // so focus loops back into the modal instead of escaping to the page.
@@ -916,7 +1000,7 @@ class EasyEpoch {
     if (focusables.length === 0) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
+    const active = deepActiveElement(this.doc);
 
     if (e.shiftKey && (active === first || !this.$easyepochWrapper.contains(active))) {
       e.preventDefault();
@@ -1009,12 +1093,19 @@ class EasyEpoch {
 
   callEvent(event: EasyEpochEvent, dispatcher: (a: HandlerFunction) => void) {
     const listeners = this._eventHandlers[event] || [];
-    listeners.forEach(function (func: HandlerFunction) {
-      dispatcher(func);
+    // Report a handler's error the way the browser reports a listener's, so
+    // one failing handler doesn't stop the rest (including linked pickers).
+    listeners.slice().forEach((func: HandlerFunction) => {
+      try {
+        dispatcher(func);
+      } catch (err) {
+        setTimeout(() => { throw err; });
+      }
     });
   }
 
   open() {
+    if (this.destroyed) return;
     // Already open: re-running would record a cell inside the dialog as the
     // element to restore focus to.
     if (this.$easyepochWrapper.classList.contains('active')) return;
@@ -1024,13 +1115,17 @@ class EasyEpoch {
     // Remember what had focus so we can restore it after close. This keeps
     // keyboard / screen-reader users where they were before the modal stole
     // focus. Skip if the active element is the body (no meaningful focus).
-    const active = document.activeElement;
+    let active = deepActiveElement(this.doc);
+    if ((!active || active === this.doc.body) && this.doc !== document) {
+      // Mounted in an iframe but opened from a control on the outer page.
+      active = deepActiveElement(document);
+    }
     this.previouslyFocused =
-      active && active !== document.body && active instanceof HTMLElement
-        ? active
-        : null;
+      active && active !== active.ownerDocument.body ? active as HTMLElement : null;
 
     this.$easyepochWrapper.classList.add('active');
+    this.pressedInside = false;
+    openPickers.push(this);
 
     // Move focus into the dialog. Prefer the active calendar cell, but only if
     // its pane is currently visible — if the user closed the picker while the
@@ -1053,13 +1148,14 @@ class EasyEpoch {
   close() {
     this.$easyepochWrapper.classList.remove('active');
     this.selectionOnOpen = null;
+    openPickers = openPickers.filter((p) => p !== this);
 
     // Restore focus to whatever had it before open(). Wrapped in a guard so a
     // stale reference (the element was removed from the DOM in the interim)
     // doesn't throw.
     const restore = this.previouslyFocused;
     this.previouslyFocused = null;
-    if (restore && document.contains(restore) && typeof restore.focus === 'function') {
+    if (restore && restore.isConnected && typeof restore.focus === 'function') {
       restore.focus();
     }
   }
@@ -1076,7 +1172,7 @@ class EasyEpoch {
     if (this.$easyepochWrapper.classList.contains('active')) {
       this.close();
     }
-    document.removeEventListener('keydown', this.handleKeydown);
+    this.doc.removeEventListener('keydown', this.handleKeydown);
 
     const wrapper = this.$easyepochWrapper;
     if (wrapper.parentNode) {

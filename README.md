@@ -138,7 +138,7 @@ While the picker is open, the following shortcuts are available:
 | `Enter` | Submit the current selection (same as `OK`). On a focused button, activates that button instead |
 | `Escape` | Cancel and close (same as `Cancel`) |
 
-Arrow keys and `Enter` are not intercepted while the time input has focus, so users can edit hours/minutes with the keyboard normally; `Escape` still cancels. Combinations with `Alt`, `Ctrl` or `Cmd` are left to the browser. Out-of-range cells (see `minDate` / `maxDate`) are skipped.
+Arrow keys and `Enter` are not intercepted while the time input has focus, so users can edit hours/minutes with the keyboard normally; `Escape` still cancels, and `Enter` never submits a surrounding form. On right-to-left pages `←` / `→` follow the visual direction. If several pickers are open, only the most recently opened one responds. Combinations with `Alt`, `Ctrl` or `Cmd` are left to the browser. Out-of-range cells (see `minDate` / `maxDate`) are skipped.
 
 ### `picker.open()`
 
@@ -179,7 +179,7 @@ Attaches an event listener. Multiple listeners per event are supported.
 
 **Events:**
 
-- **`submit`**: `handler(date, readableDate)` - Called when the user selects a date. `date` is a `Date` object, `readableDate` is a formatted string like `1st October 2024 12:00 AM`.
+- **`submit`**: `handler(date, readableDate)` - Called when the user selects a date. `date` is a `Date` object (a copy, safe to modify), `readableDate` is a formatted string like `1st October 2024 12:00 AM`.
 - **`close`**: `handler()` - Called when the user dismisses the picker via Cancel or the overlay.
 
 ### `picker.disableTimeSection()`

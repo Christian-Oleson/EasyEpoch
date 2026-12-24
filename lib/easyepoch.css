@@ -83,8 +83,15 @@
   display: block;
 }
 
+/* The dialog is modal: keep the page behind it from scrolling. Pure CSS, so
+ * the page can never be left locked if the picker's DOM is removed. */
+html:has(.easyepoch-wrapper.active) {
+  overflow: hidden;
+}
+
 .easyepoch-date-picker {
   width: 340px;
+  max-width: calc(100vw - 16px);
   cursor: initial;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
@@ -141,6 +148,12 @@
   flex: 2;
   color: var(--easyepoch-accent);
   font-weight: 500;
+}
+
+/* The header gradient is the same in both themes, but the light theme's accent
+ * is one of its colors: use the header's own text color instead. */
+.easyepoch-theme-light .easyepoch-date-section .easyepoch-time {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .easyepoch-icon, .easyepoch-time,
@@ -324,6 +337,7 @@
 }
 
 .easyepoch-picker-section {
+  box-sizing: border-box;
   width: 100%;
   height: auto;
   padding: 4px 8px;
@@ -359,4 +373,37 @@
 .easyepoch-wrapper, .easyepoch-icon,
 .easyepoch-btn {
   cursor: pointer;
+}
+
+/* The previous / next arrows point outwards in right-to-left layouts too. */
+[dir="rtl"] .easyepoch-icon-previous svg,
+[dir="rtl"] .easyepoch-icon-next svg {
+  transform: scaleX(-1);
+}
+
+/* Windows high contrast mode drops background images and shadows, which is all
+ * that otherwise marks the selected day and the edge of the dialog. */
+@media (forced-colors: active) {
+  .easyepoch-date-picker {
+    border: 1px solid CanvasText;
+  }
+
+  .easyepoch-icon svg,
+  .easyepoch-date-section .easyepoch-icon svg {
+    color: ButtonText;
+  }
+
+  .easyepoch-calender tbody td.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .easyepoch-calender tbody td.active::after {
+    display: none;
+  }
+
+  .easyepoch-calender tbody td[data-disabled] {
+    color: GrayText;
+  }
 }

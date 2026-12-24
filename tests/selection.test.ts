@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import EasyEpoch from '../lib/index';
 
 // Regression tests for the split between the *visible month* and the
@@ -218,6 +218,9 @@ describe('input validation', () => {
     ['invalid selectedDate', () => new EasyEpoch({ selectedDate: bad })],
     ['invalid minDate', () => new EasyEpoch({ minDate: bad })],
     ['string minDate', () => new EasyEpoch({ minDate: '2024-06-10' as any })],
+    ['empty-string selectedDate', () => new EasyEpoch({ selectedDate: '' as any })],
+    ['empty-string minDate', () => new EasyEpoch({ minDate: '' as any })],
+    ['zero maxDate', () => new EasyEpoch({ maxDate: 0 as any })],
     ['invalid maxDate', () => new EasyEpoch({ maxDate: bad })],
   ])('throws on %s without leaving markup behind', (_n, make) => {
     expect(make).toThrow(/EasyEpoch/);
@@ -229,8 +232,106 @@ describe('input validation', () => {
     expect(() => p.setMinDate(bad)).toThrow(TypeError);
     expect(() => p.setMaxDate(bad)).toThrow(TypeError);
     expect(() => p.reset(bad)).toThrow(TypeError);
+    expect(() => p.setMinDate('' as any)).toThrow(TypeError);
+    expect(() => p.setMaxDate('' as any)).toThrow(TypeError);
+    expect(() => p.reset('' as any)).toThrow(TypeError);
     expect(p.selectedDate).toEqual(at(2024, 6, 15));
     expect(wrapperOf(p).querySelectorAll('[data-disabled]').length).toBe(9);
+    p.destroy();
+  });
+});
+
+describe('callers mutating dates', () => {
+  it('cancel restores the date even if selectedDate was mutated in place', () => {
+    const p = new EasyEpoch({ selectedDate: at(2024, 6, 15) });
+    p.open();
+    p.selectedDate.setDate(20);
+    q(p, '.easyepoch-cancel-btn').click();
+    expect(p.selectedDate).toEqual(at(2024, 6, 15));
+    p.destroy();
+  });
+
+  it('a submit handler cannot change the picker or what later handlers get', () => {
+    const p = new EasyEpoch({ selectedDate: at(2024, 6, 15) });
+    p.on('submit', (d) => { (d as Date).setDate(1); });
+    const { submit } = spy(p);
+    p.open();
+    ok(p).click();
+    expect(p.selectedDate).toEqual(at(2024, 6, 15));
+    expect(submit).toHaveBeenCalledWith(at(2024, 6, 15), '15th June 2024 09:00 AM');
+    p.destroy();
+  });
+});
+
+describe('throwing handlers', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('do not stop later handlers, and the error is still reported', () => {
+    const p = new EasyEpoch();
+    p.on('submit', () => { throw new Error('boom'); });
+    const { submit } = spy(p);
+    p.open();
+    ok(p).click();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(() => vi.runAllTimers()).toThrow('boom');
+    p.destroy();
+  });
+});
+
+describe('several open pickers', () => {
+  it.each([[0, 1], [1, 0]])('one Escape closes only the topmost (opened in order %i, %i)', (first, second) => {
+    const pickers = [new EasyEpoch(), new EasyEpoch()];
+    const [below, top] = [pickers[first], pickers[second]];
+    below.open();
+    top.open();
+    press('Escape');
+    expect([isOpen(below), isOpen(top)]).toEqual([true, false]);
+    press('Escape');
+    expect(isOpen(below)).toBe(false);
+    pickers.forEach(p => p.destroy());
+  });
+
+  it('an overlay removed by the page, or a destroyed picker, does not block others', () => {
+    const below = new EasyEpoch();
+    const removed = new EasyEpoch();
+    const destroyed = new EasyEpoch();
+    destroyed.destroy();
+    below.open();
+    removed.open();
+    destroyed.open();
+    wrapperOf(removed).remove();
+    press('Escape');
+    expect(isOpen(below)).toBe(false);
+    removed.destroy();
+    below.destroy();
+  });
+});
+
+describe('incomplete time', () => {
+  it('blocks OK until a time is entered', () => {
+    const p = new EasyEpoch({ selectedDate: at(2024, 6, 15) });
+    p.open();
+    q(p, '.easyepoch-icon-time').click();
+    typeTime(p, '');
+    expect(ok(p).disabled).toBe(true);
+    typeTime(p, '10:30');
+    expect(ok(p).disabled).toBe(false);
+    p.destroy();
+  });
+
+  it('is restored on returning to the calendar, and ignored with time disabled', () => {
+    const p = new EasyEpoch({ selectedDate: at(2024, 6, 15) });
+    p.open();
+    q(p, '.easyepoch-icon-time').click();
+    typeTime(p, '');
+    q(p, '.easyepoch-icon-calender').click();
+    expect((q(p, 'input') as HTMLInputElement).value).toBe('09:00');
+    expect(ok(p).disabled).toBe(false);
+    q(p, '.easyepoch-icon-time').click();
+    typeTime(p, '');
+    p.disableTimeSection();
+    expect(ok(p).disabled).toBe(false);
     p.destroy();
   });
 });
