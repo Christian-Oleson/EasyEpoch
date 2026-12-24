@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { htmlTemplate } from '../lib/template';
+import { createTemplate } from '../lib/template';
 
-describe('htmlTemplate', () => {
-  it('should be a non-empty string', () => {
+const htmlTemplate = createTemplate(document).outerHTML;
+
+describe('createTemplate', () => {
+  it('should serialize to non-empty markup', () => {
     expect(typeof htmlTemplate).toBe('string');
     expect(htmlTemplate.length).toBeGreaterThan(0);
   });

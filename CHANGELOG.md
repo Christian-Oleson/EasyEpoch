@@ -24,6 +24,23 @@ All notable changes to EasyEpoch are documented here. The format follows
 - `Alt` / `Ctrl` / `Cmd` shortcuts such as `Alt`+`←` are left to the browser.
 - `disableTimeSection()` called from the time pane no longer leaves the date
   header greyed out.
+- `Enter` in the time input no longer submits a `<form>` around the picker, and
+  holding `Enter` on the control that opens the picker no longer submits it.
+- Dragging from inside the picker onto the overlay no longer dismisses it.
+- `readableDate` matches `selectedDate` when daylight saving skips the time.
+- `OK` is disabled while the time input is blank, instead of submitting the
+  previous time.
+- One `submit` / `close` handler throwing no longer stops the others; the error
+  is still reported. Handlers receive their own copy of the date.
+- With several pickers open, a key press only affects the topmost one.
+- Keyboard and focus handling work inside iframes and open shadow roots.
+- The picker works on pages that enforce Trusted Types.
+- The calendar grid is centred on pages without a `box-sizing` reset, the
+  picker fits 320px screens, and the selected day is visible in Windows high
+  contrast mode.
+- In right-to-left layouts, `←` / `→` and the month arrows point the right way.
+- The time in the header is readable in the light theme.
+- The page behind the picker no longer scrolls while it is open.
 
 ### Changed
 
