@@ -5,9 +5,10 @@ on:
   # check can report - the main branch ruleset requires it, and a
   # schedule-only workflow left the check permanently "expected", so pull
   # requests could never go green without an admin bypass. Actions minutes
-  # are free for public repositories, so the only cost is PR latency. The
-  # weekly scan of main keeps code-scanning alerts on the default branch
-  # current between releases.
+  # are free for public repositories, so the only cost is PR latency. The push
+  # and weekly scans keep code-scanning alerts on the default branch current.
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   schedule:
@@ -32,16 +33,16 @@ jobs:
         language: [javascript-typescript]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
 
       # No Autobuild step: JavaScript/TypeScript is analyzed straight from
       # source, and skipping it shortens the run.
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: '/language:${{ matrix.language }}'

@@ -34,7 +34,7 @@ name: Publish to npm
 #     publisher can only be added to an existing package, so publish a stub
 #     of easyepoch-preview once by hand first (see README "Releasing").
 #   Publishing access: "Require two-factor authentication and disallow tokens".
-# Staged + trusted publishing need npm >= 11.15, hence the npm upgrade steps.
+# Staged + trusted publishing need npm >= 11.15, hence the Node 24 publish jobs.
 
 on:
   push:
@@ -85,9 +85,9 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -171,16 +171,16 @@ jobs:
         # published package declares no `engines`, so consumers are unaffected.
         node-version: [22, 24]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci
 
       - name: Run tests
         run: npm test
@@ -200,19 +200,18 @@ jobs:
       DIST_TAG: ${{ needs.plan.outputs.tag }}
       MODE: ${{ needs.plan.outputs.mode }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          # Exact version: its bundled npm (11.21) supports staged and trusted
+          # publishing, so nothing unpinned is installed in a publishing job.
+          node-version: 24.24.0
           registry-url: https://registry.npmjs.org
           cache: npm
 
-      - name: Upgrade npm for staged + trusted publishing
-        run: npm install -g npm@latest && npm --version
-
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci
 
       # Prerelease versions exist only in this checkout; nothing is committed.
       - name: Set prerelease version in the workspace
@@ -259,6 +258,8 @@ jobs:
       # stdout as JSON.
       - name: Stage on npm
         id: stage
+        # Explicit bash enables pipefail; without it `| tee` hides a failed publish.
+        shell: bash
         run: |
           npm stage publish --provenance --access public --tag "$DIST_TAG" 2>&1 | tee stage-output.txt
           node -e '
@@ -315,19 +316,18 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          # Exact version: its bundled npm (11.21) supports staged and trusted
+          # publishing, so nothing unpinned is installed in a publishing job.
+          node-version: 24.24.0
           registry-url: https://registry.npmjs.org
           cache: npm
 
-      - name: Upgrade npm for trusted publishing
-        run: npm install -g npm@latest && npm --version
-
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci
 
       # Rename + re-version in the workspace only. repository.url stays the
       # real repo, so provenance still links the build to this commit.
